@@ -76,10 +76,27 @@ jobs:
               exit 1
             fi
           done
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/expense-tracker-upload.p12"
-          test -s "$RUNNER_TEMP/expense-tracker-upload.p12"
-          keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/expense-tracker-upload.p12" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/expense-tracker-upload.p12" >> "$GITHUB_ENV"
+          KEYSTORE="$RUNNER_TEMP/expense-tracker-upload.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+
+          # PKCS12 normally uses one password for both store and private key.
+          # Accept either secret as the actual PKCS12 password to recover from
+          # the two password fields being entered in reverse order.
+          if keytool -list -storetype PKCS12 -keystore "$KEYSTORE" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            PKCS12_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            echo "Verified PKCS12 password from ANDROID_KEYSTORE_PASSWORD."
+          elif keytool -list -storetype PKCS12 -keystore "$KEYSTORE" -storepass "$ANDROID_KEY_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            PKCS12_PASSWORD="$ANDROID_KEY_PASSWORD"
+            echo "Verified PKCS12 password from ANDROID_KEY_PASSWORD (password fields were reversed)."
+          else
+            echo "::error::Neither password secret can open the PKCS12 keystore. Recheck the exact password from the original key-generation file."
+            exit 1
+          fi
+
+          echo "ANDROID_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$PKCS12_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=$PKCS12_PASSWORD" >> "$GITHUB_ENV"
           echo "Permanent PKCS12 signing key verified."
 
       - name: Configure permanent release signing
