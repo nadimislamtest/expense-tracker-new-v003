@@ -62,7 +62,7 @@ jobs:
           print(f"Set versionCode={version} in: {changed}")
           PY
 
-      - name: Decode permanent Android signing key
+      - name: Decode and verify permanent Android signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -76,12 +76,17 @@ jobs:
               exit 1
             fi
           done
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/expense-tracker-upload.jks"
-          keytool -list -keystore "$RUNNER_TEMP/expense-tracker-upload.jks" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/expense-tracker-upload.jks" >> "$GITHUB_ENV"
-          echo "Permanent signing key verified."
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/expense-tracker-upload.p12"
+          test -s "$RUNNER_TEMP/expense-tracker-upload.p12"
+          keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/expense-tracker-upload.p12" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/expense-tracker-upload.p12" >> "$GITHUB_ENV"
+          echo "Permanent PKCS12 signing key verified."
 
       - name: Configure permanent release signing
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cat > "$RUNNER_TEMP/release-signing.init.gradle" <<'GRADLE'
           allprojects {
@@ -102,10 +107,6 @@ jobs:
             }
           }
           GRADLE
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
       - name: Build signed release APK
         env:
